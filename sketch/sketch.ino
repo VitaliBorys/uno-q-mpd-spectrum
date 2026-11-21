@@ -369,15 +369,18 @@ struct NowInfo {
   bool radio;
 };
 
-enum { L_ROOT, L_QUEUE, L_ARTISTS, L_ARTIST_ALBUMS, L_ALBUMS, L_RADIO, L_CD, L_USB, L_SETTINGS, L_FM };
+enum { L_ROOT, L_QUEUE, L_ARTISTS, L_ARTIST_ALBUMS, L_ALBUMS, L_RADIO, L_CD, L_USB, L_SETTINGS, L_FM,
+       L_LIBRARY };
 enum { V_NOW, V_SPECTRUM, V_VU, V_EYE };
 
 // ---- Menu ----------------------------------------------------------------
 // List ids, shared with Python: 1 queue, 2 artists, 3 an artist's albums,
-// 4 albums, 5 radio, 6 CD, 7 USB, 9 FM. The top level (0) and Settings (8)
+// 4 albums, 5 radio, 6 CD, 7 USB, 9 FM, 10 library. The top level (0) and Settings (8)
 // are drawn by the sketch itself.
-const char *const ROOT_ITEMS[] = {"Queue", "Artists", "Albums", "Radio", "FM", "CD", "USB", "Settings"};
-const uint8_t ROOT_LISTS[] = {L_QUEUE, L_ARTISTS, L_ALBUMS, L_RADIO, L_FM, L_CD, L_USB, L_SETTINGS};
+const char *const ROOT_ITEMS[] = {"Queue", "Library", "Radio", "FM", "CD", "USB", "Settings"};
+const uint8_t ROOT_LISTS[] = {L_QUEUE, L_LIBRARY, L_RADIO, L_FM, L_CD, L_USB, L_SETTINGS};
+// Library (10, from Python): Albums, Artists, Update library.
+const int LIB_UPDATE = 2;
 const int ROOT_N = sizeof(ROOT_LISTS) / sizeof(ROOT_LISTS[0]);
 // Devices Python reports with dev(mask); a root item whose device is missing
 // is drawn dim and only shows a hint.
@@ -1673,12 +1676,13 @@ const char *listTitle(const Level &l) {
     case L_RADIO: return "RADIO";
     case L_USB: return "USB";
     case L_FM: return "FM";
+    case L_LIBRARY: return "LIBRARY";
     case L_SETTINGS: return "SETTINGS";
     default: return "CD";
   }
 }
 
-bool opensSubmenu(const Level &l) { return l.id == L_ROOT || l.id == L_ARTISTS; }
+bool opensSubmenu(const Level &l) { return l.id == L_ROOT || l.id == L_ARTISTS || l.id == L_LIBRARY; }
 bool fromPython(const Level &l) { return l.id != L_ROOT && l.id != L_SETTINGS; }
 
 // Root items for devices that are not connected: drawn dim, no submenu.
@@ -1776,6 +1780,7 @@ void menuPaintArea(int i0, int i1, const int *ys, int nb, int xa, int xb) {
       q.fg = off ? LINE : VFD;
       q.len = imin(decodeGlyphs(b, q.gl, 25), (ROW_W - 12 - 18) / 12);
       q.arrow = opensSubmenu(l) && !off && idx == l.cursor &&
+                !(l.id == L_LIBRARY && idx == LIB_UPDATE) &&
                 (menuBarFade ? !fadeOn : barY == rowY(i));
     }
     if (menuBarFade) {                       // this row's share of the bar, 0..1
@@ -1907,8 +1912,9 @@ void applyMenuItem(const InItem &it) {
   if (!inMenu || idle) return;
   Level &l = st[depth];
   if (it.list != l.id || it.ctx != l.ctx) return;           // an old answer
-  // The FM scan's progress arrives every second: the screen is in use, no rain.
-  if (l.id == L_FM) lastInputAt = millis();
+  // The FM scan's or library update's progress arrives every second: the
+  // screen is in use, no rain.
+  if (l.id == L_FM || l.id == L_LIBRARY) lastInputAt = millis();
   if (it.kind == 0) {
     bool changed = it.total != l.total;
     l.total = it.total;
@@ -2142,6 +2148,15 @@ void menuSelect() {
       menuHeader();
       break;
     }
+    case L_LIBRARY:
+      if (i == 0) menuOpen(L_ALBUMS, 0, 0);
+      else if (i == 1) menuOpen(L_ARTISTS, 0, 0);
+      else if (i == LIB_UPDATE) {
+        // Stay: Python shows the progress in this row.
+        Bridge.notify("sel", (int)l.id, l.ctx, i, 0);
+        toast("Updating library");
+      }
+      break;
     case L_FM:
       if (listCount(l) <= 0) break;
       Bridge.notify("sel", (int)l.id, l.ctx, i, 0);
@@ -2159,7 +2174,8 @@ void menuSelect() {
 
 void menuLong() {
   Level &l = st[depth];
-  if (l.id == L_ROOT || l.id == L_QUEUE || l.id == L_SETTINGS || l.id == L_FM || listCount(l) <= 0) return;
+  if (l.id == L_ROOT || l.id == L_QUEUE || l.id == L_SETTINGS || l.id == L_FM || l.id == L_LIBRARY ||
+      listCount(l) <= 0) return;
   Bridge.notify("sel", (int)l.id, l.ctx, l.cursor, 1);
   toast("Added to queue");
 }

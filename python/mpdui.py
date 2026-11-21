@@ -62,6 +62,9 @@ CMD_TOGGLE, CMD_NEXT, CMD_PREV = 1, 2, 3
 # Menu lists (must match the sketch's enum)
 L_QUEUE, L_ARTISTS, L_ARTIST_ALBUMS, L_ALBUMS, L_RADIO, L_CD, L_USB = 1, 2, 3, 4, 5, 6, 7
 L_FM = 9                     # (8 is the sketch's own Settings list)
+L_LIBRARY = 10               # Albums, Artists, Update library
+LIB_UPDATE = 2               # the Update library row
+UPDATE_RESULT_S = 600        # how long the row shows the last update's result
 PAGE = 8                     # rows on the screen
 ITEM_LIMIT = 64              # bytes per menu row
 CURRENT = "\x10"             # glyph 16 in the sketch's font: a small play triangle
@@ -516,6 +519,9 @@ class Controller:
         self.last_trk = None
         self.last_minute = -1
         self.fm_orphan = 0           # pushes in a row: MPD plays FM, the service has no listener
+        self.update_started = 0.0    # a library update from the menu: when it started
+        self.update_result = ""      # and what it changed, for UPDATE_RESULT_S
+        self.update_done_at = 0.0
         for target in (self._watch, self._work, self._tick):
             threading.Thread(target=target, daemon=True).start()
 
@@ -697,6 +703,8 @@ class Controller:
                                 and status.get("state") == "play"):
                             print("[mpdui] FM stream lost: reconnecting")
                             self.mpd.batch(["stop", f"play {status.get('song', 0)}"])
+                elif kind == "lib_rows":
+                    self._send_library_rows()
                 elif kind == "get":
                     self._page(*value)
                 elif kind == "sel":
@@ -750,6 +758,9 @@ class Controller:
             return [(CURRENT if url == playing else " ") + name for url, name in self.radio.items()]
         if lst == L_FM:
             return self._fm_rows()
+        if lst == L_LIBRARY:
+            return [f" Albums ({len(lib.albums)})", f" Artists ({len(lib.artists)})",
+                    " " + self._update_text()]
         if lst == L_CD:
             count = self._cd_tracks()
             if not count:
@@ -811,6 +822,52 @@ class Controller:
         self.send("page", L_FM, 0, 0, len(rows))
         for i in range(min(PAGE, len(rows))):
             self.send("item", L_FM, 0, i, fit(rows[i], ITEM_LIMIT))
+
+    # --- Library update ---
+    # MPD doesn't see new files on the NAS by itself (no inotify over NFS):
+    # Library -> Update library runs "update". MPD tells no progress, only
+    # that it is updating, so the row shows the time, then what changed.
+    def _update_text(self):
+        if self.update_started:
+            s = int(time.monotonic() - self.update_started)
+            return f"Updating... {s // 60}:{s % 60:02d}"
+        if self.update_result and time.monotonic() - self.update_done_at < UPDATE_RESULT_S:
+            return self.update_result
+        return "Update library"
+
+    def _update_library(self):
+        try:
+            with self.lock:
+                before = self.mpd.command("stats")
+                self.mpd.command("update")
+            # The job shows in status as updating_db until it is done.
+            while True:
+                self.send("item", L_LIBRARY, 0, LIB_UPDATE, fit(" " + self._update_text(), ITEM_LIMIT))
+                time.sleep(1)
+                with self.lock:
+                    if "updating_db" not in self.mpd.command("status"):
+                        after = self.mpd.command("stats")
+                        break
+            d_albums = int(after.get("albums", 0)) - int(before.get("albums", 0))
+            d_songs = int(after.get("songs", 0)) - int(before.get("songs", 0))
+            # A row has room for ~23 characters.
+            if d_albums or d_songs:
+                self.update_result = f"{d_albums:+d} albums {d_songs:+d} tracks"
+            else:
+                self.update_result = "Up to date, no changes"
+        except Exception as exc:
+            self.update_result = "Update failed"
+            print(f"[mpdui] library update: {exc}")
+        self.update_started = 0.0
+        self.update_done_at = time.monotonic()
+        # MPD's database event queues our Library's reload in the worker; the
+        # new counts go out after it, through the same queue.
+        time.sleep(1)
+        self.events.put(("lib_rows", 0))
+
+    def _send_library_rows(self):
+        for i, row in enumerate(self._rows(L_LIBRARY, 0)):
+            self.send("item", L_LIBRARY, 0, i, fit(row, ITEM_LIMIT))
 
     def _cd_tracks(self):
         """Audio tracks on the disc, 0 if there is none. MPD can play
@@ -875,6 +932,11 @@ class Controller:
     def _select(self, lst, ctx, index, action):
         if lst == L_FM:
             self._fm_select(index, action)
+            return
+        if lst == L_LIBRARY:
+            if index == LIB_UPDATE and action == 0 and not self.update_started:
+                self.update_started = time.monotonic()
+                threading.Thread(target=self._update_library, daemon=True).start()
             return
         if lst == L_CD:
             count = self._cd_tracks()

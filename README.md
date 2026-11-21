@@ -15,9 +15,11 @@ whatever MPD is playing — CDs, FLAC/WAV files, CUE images or internet radio.
 - Three more views: a 32-band tape-deck spectrum with peak hold, two VU meters, a
   6E1P-style magic eye
 - Knob: volume; press: play/pause; hold: next track (repeats every second)
-- Menu: queue, artists, albums, internet radio, FM radio (an RTL-SDR stick,
-  `tools/fm-radio`), audio CD, the USB stick with CD rips (FM, CD and USB are
-  greyed out while their device is not plugged in)
+- Menu: queue, library (albums, artists, update the library), internet radio,
+  FM radio (an RTL-SDR stick, `tools/fm-radio`), audio CD, the USB stick with
+  CD rips (FM, CD and USB are greyed out while their device is not plugged in)
+- MPD doesn't notice new files on the NAS by itself (no inotify over NFS):
+  Library → Update library rescans, with the time so far and what changed
 - Settings menu: screen brightness, 16 or 32 spectrum bars, peaks that fade or
   fall, when the rain starts, LED matrix brightness, sensitivity, start view
 - Latin and Cyrillic titles; long titles scroll back and forth
