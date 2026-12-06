@@ -802,10 +802,14 @@ class Controller:
             return
         fm_api(f"/tune?f={stations[index]['mhz']}", timeout=5)
         with self.lock:
-            if not is_fm(self.mpd.command("currentsong").get("file", "")):
+            song = self.mpd.command("currentsong")
+            if not is_fm(song.get("file", "")):
                 self.mpd.batch(["clear", f"add {quote(FM_URL)}", "play 0"])
-            elif self.mpd.command("status").get("state") != "play":
-                self.mpd.command("play")
+            else:
+                # Already on FM: MPD still holds a couple of seconds of the old
+                # station (the service's cushion against Wi-Fi hiccups). Connect
+                # again so that goes: a short silence, then the new station.
+                self.mpd.batch(["stop", f"play {song.get('Pos', 0)}"])
         self.push(force=True)
 
     def _fm_scan_watch(self):
