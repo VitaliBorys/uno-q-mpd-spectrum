@@ -109,13 +109,49 @@ def is_fm(path):
     return path == FM_URL or (path.startswith("http") and path.endswith(f":{FM_PORT}/fm"))
 
 
-def fm_api(path, timeout=1.0):
+_fm_addr = [None, 0.0]          # the FM host's IP, when it was looked up
+FM_RESOLVE_S = 300
+
+
+def _fm_base():
+    """FM_API with the host's IP. The name is looked up through the router's
+    DNS, over UDP: a packet lost on Wi-Fi costs a retry seconds later, and the
+    request's timeout doesn't cover it. So: looked up now and then, in the
+    background; the IP is used meanwhile."""
+    host = FM_API.split("//", 1)[1].rsplit(":", 1)[0]
+    if time.monotonic() - _fm_addr[1] >= FM_RESOLVE_S:
+        _fm_addr[1] = time.monotonic()
+
+        def look():
+            try:
+                _fm_addr[0] = socket.gethostbyname(host)
+            except OSError:
+                pass
+        threading.Thread(target=look, daemon=True).start()
+    return FM_API.replace(f"//{host}:", f"//{_fm_addr[0]}:") if _fm_addr[0] else FM_API
+
+
+def fm_api(path, timeout=1.0, tries=1):
     """GET a JSON answer from the FM service; None if it isn't running."""
-    try:
-        with urllib.request.urlopen(FM_API + path, timeout=timeout) as r:
-            return json.load(r)
-    except (OSError, ValueError):
-        return None
+    for _ in range(tries):
+        try:
+            with urllib.request.urlopen(_fm_base() + path, timeout=timeout) as r:
+                return json.load(r)
+        except (OSError, ValueError):
+            pass
+    return None
+
+
+_fm_list = []                   # the stations the service last gave
+
+
+def fm_stations():
+    """The station list; the last one known if the service doesn't answer
+    (it only changes with a scan)."""
+    got = fm_api("/stations", timeout=2.0, tries=2)
+    if got is not None:
+        _fm_list[:] = got
+    return list(_fm_list)
 
 
 class Mpd:
@@ -784,12 +820,13 @@ class Controller:
     # --- FM ---
     # Rows: the stations, then "Scan". While scanning, one row with the progress.
     def _fm_rows(self):
-        status = fm_api("/status")
-        if status is None:
+        status = fm_api("/status", timeout=2.0, tries=2)
+        if status is None and not _fm_list:
             return [" FM service not running"]
+        status = status or {}                    # a Wi-Fi hiccup: the known list
         if status.get("scan"):
             return [" " + fm_scan_text(status["scan"])]
-        stations = fm_api("/stations") or []
+        stations = fm_stations()
         with self.lock:
             on_fm = is_fm(self.mpd.command("currentsong").get("file", ""))
         rows = []
@@ -799,10 +836,10 @@ class Controller:
         return rows + [" Scan for stations"]
 
     def _fm_select(self, index, action):
-        status = fm_api("/status")
+        status = fm_api("/status", timeout=2.0, tries=2)
         if status is None or status.get("scan"):
             return
-        stations = fm_api("/stations") or []
+        stations = fm_stations()
         if index == len(stations):
             if action == 0 and (fm_api("/scan") or {}).get("started"):
                 threading.Thread(target=self._fm_scan_watch, daemon=True).start()
