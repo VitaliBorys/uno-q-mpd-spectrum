@@ -16,8 +16,12 @@ whatever MPD is playing — CDs, FLAC/WAV files, CUE images or internet radio.
   6E1P-style magic eye
 - Knob: volume; press: play/pause; hold: next track (repeats every second)
 - Menu: queue, library (albums, artists, update the library), internet radio,
-  FM radio (an RTL-SDR stick, `tools/fm-radio`), audio CD, the USB stick with
-  CD rips (FM, CD and USB are greyed out while their device is not plugged in)
+  FM radio, audio CD, the USB stick with CD rips (FM, CD and USB are greyed
+  out while their device is not there)
+- FM radio: an RTL-SDR stick with the service of
+  [pi-sdr-radio](https://github.com/VitaliBorys/pi-sdr-radio), on another
+  machine (a Raspberry Pi where the reception is good) or on this board:
+  stations from a scan, stereo, RDS (station, the song on air) on the screen
 - MPD doesn't notice new files on the NAS by itself (no inotify over NFS):
   Library → Update library rescans, with the time so far and what changed
 - Settings menu: screen brightness, 16 or 32 spectrum bars, peaks that fade or
@@ -206,7 +210,9 @@ The rest are constants at the top of `python/main.py`:
 | `PROFILE` | `False` | Print per-stage timings (read, FFT, bridge) every 5 s |
 
 `python/mpdui.py`: `TIMEZONE` (the container runs in UTC), `VOLUME_STEP`
-(percent per click, keep it equal to the sketch's).
+(percent per click, keep it equal to the sketch's), `FM_HOST` / `FM_PORT`
+(where the pi-sdr-radio service is: `radio`, `8001`; `localhost` if the
+stick is on this board).
 
 `sketch/sketch.ino`: the LED matrix bars (`MAT_FALL` rows per second,
 `MAT_PEAK_HOLD_MS`, `MAT_PEAK_FALL`, `MAT_BAR_BRIGHT` / `MAT_PEAK_BRIGHT`
@@ -251,7 +257,6 @@ sketch/sketch.ino        LED matrix, TFT screens, encoder and buttons
 sketch/font5x7*.h        5×7 pixel font: Latin (Adafruit), Cyrillic, rain glyphs
 tools/cdrom-modules/     builds the CD drivers the UNO Q kernel leaves out
 tools/spi-bench/         TFT fill speed: Zephyr's SPI driver vs. direct registers
-tools/fm-radio/          FM radio service: RTL-SDR -> HTTP stream for MPD, RDS, scan
 tools/test-signals/      test tracks for the analyzer, and an offline check
 radio.txt                internet radio stations for the menu
 ```

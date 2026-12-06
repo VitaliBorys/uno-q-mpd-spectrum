@@ -94,15 +94,23 @@ Things found out the hard way on this setup, so they don't get lost.
 
 ## RTL-SDR (FM radio)
 
-- RTL-SDR Blog V3 (R820T2 tuner), `0bda:2838`. The kernel has no DVB driver
-  for it, so nothing to blacklist. USB access: group `plugdev` (log in again
-  after `usermod`; the service gets it from `SupplementaryGroups`).
-- One program at a time can use it: `usb_claim_interface error -6` = busy.
-- `rtl_fm` takes ~60 % of a core; the whole FM chain with stereo ~100 %.
+The service is its own project now,
+[pi-sdr-radio](https://github.com/VitaliBorys/pi-sdr-radio) (its notes:
+load, `rtl_fm -r`, walkie-talkies). It runs on a Raspberry Pi 5 (`radio`)
+with the stick; MPD here plays `http://radio:8001/fm`.
+
+- RTL-SDR Blog V3 (R820T2 tuner), `0bda:2838`. This board's kernel has no
+  DVB driver for it; Raspberry Pi OS has (`dvb_usb_rtl28xxu`): blacklisted
+  in `/etc/modprobe.d/blacklist-rtl-sdr.conf`.
+- On this board the FM chain took about a whole A53 core; on the Pi 5 it
+  is ~30 % of one core (7 % of the Pi), 48 °C with the Active Cooler.
 - Indoors with the telescopic dipole: 21 peaks in the band, 11 stations
   with RDS (Warsaw).
-- `rtl_fm -r` gave whistles (wide FM, 200k -> 48k) and pure silence (narrow
-  FM, 16k -> 48k): resample with sox instead. Details: `tools/fm-radio`.
+- Over Wi-Fi the stream stuttered (MPD: "Decoder is too slow" every few
+  seconds) until the service gave a new listener 2 s at once. This board's
+  Wi-Fi is the jittery one: ping to the router 17 ms average, up to 110 ms,
+  with power saving off; the Pi's 5 ms, up to 10. A USB Ethernet adapter in
+  the hub would make it steady.
 
 ## Planned hardware
 

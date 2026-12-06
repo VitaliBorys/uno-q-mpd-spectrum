@@ -5,7 +5,7 @@ MPD side of the physical controller (TFT + knob + buttons on the MCU).
     trk(src, fmt, artist, title, album, year, no, of, dur, radio)
     st(state, elapsed, volume, repeat, random, song)
     clk(minutes since midnight)
-    dev(mask)     CD drive (1), USB stick (2), FM tuner (4) present
+    dev(mask)     CD drive (1), USB stick (2) present, FM service (4) answers
     cfg(bytes)    the settings (index of each value) and the last view
   and stores what the Settings menu changes: set(key, index)
 - Turns knob and button events from the MCU into MPD commands:
@@ -48,7 +48,7 @@ DEV_POLL_S = 2               # how often to look for the CD drive and the USB st
 
 # Devices, as the dev(mask) bits (must match the sketch)
 DEV_CD, DEV_USB, DEV_FM = 1, 2, 4
-FM_USB_IDS = {("0bda", "2838"), ("0bda", "2832")}   # RTL-SDR sticks (RTL2832U)
+FM_POLL_S = 10               # how often to ask whether the FM service answers
 USB_PART = "rips"            # GPT partition name of the stick with the rips
 USB_DIR = "rips"             # its folder in MPD's music_directory
 # A stick pulled while mounted stays mounted (dead) until the automount idle
@@ -93,11 +93,20 @@ def default_gateway():
 MPD_HOST = os.environ.get("MPD_HOST") or default_gateway() or "127.0.0.1"
 MPD_PORT = int(os.environ.get("MPD_PORT", "6600"))
 
-# The FM radio service (tools/fm-radio) runs on the host next to MPD. MPD
-# plays its stream at localhost; we ask it for stations and RDS over the
-# gateway, like MPD.
-FM_URL = "http://localhost:8001/fm"
-FM_API = f"http://{MPD_HOST}:8001"
+# The FM radio: the service of github.com/VitaliBorys/pi-sdr-radio, on the
+# machine with the RTL-SDR stick (a Pi on the balcony; "localhost" if the
+# stick is on this board). MPD plays its stream; we ask it for stations and
+# RDS. "localhost" for MPD is the board, for us (in the container) the
+# gateway.
+FM_HOST = os.environ.get("FM_HOST", "radio")
+FM_PORT = int(os.environ.get("FM_PORT", "8001"))
+FM_URL = f"http://{FM_HOST}:{FM_PORT}/fm"
+FM_API = f"http://{MPD_HOST if FM_HOST in ('localhost', '127.0.0.1') else FM_HOST}:{FM_PORT}"
+
+
+def is_fm(path):
+    """The FM stream in MPD's queue (also one added with another host name)."""
+    return path == FM_URL or (path.startswith("http") and path.endswith(f":{FM_PORT}/fm"))
 
 
 def fm_api(path, timeout=1.0):
@@ -342,23 +351,15 @@ def devices(sys_block="/sys/class/block"):
     return mask
 
 
-def fm_present(sys_usb="/sys/bus/usb/devices"):
-    """An RTL-SDR stick on USB (its vendor:product in /sys)."""
-    try:
-        names = os.listdir(sys_usb)
-    except OSError:
-        return False
-    for name in names:
-        try:
-            with open(os.path.join(sys_usb, name, "idVendor")) as f:
-                vendor = f.read().strip()
-            with open(os.path.join(sys_usb, name, "idProduct")) as f:
-                product = f.read().strip()
-        except OSError:
-            continue
-        if (vendor, product) in FM_USB_IDS:
-            return True
-    return False
+_fm_seen = [0.0, False]        # when we last asked, whether it answered
+
+
+def fm_present():
+    """The FM service answers (asked every FM_POLL_S, not on every poll)."""
+    if time.monotonic() - _fm_seen[0] >= FM_POLL_S:
+        _fm_seen[0] = time.monotonic()
+        _fm_seen[1] = fm_api("/status", timeout=0.5) is not None
+    return _fm_seen[1]
 
 
 def cd_uri(n):
@@ -416,7 +417,7 @@ def describe_track(song, status, radio, codec=None, fm=None):
     """Everything the trk message carries, as a tuple. `fm`: the FM
     service's status, when the FM stream is playing."""
     path = song.get("file", "")
-    if path == FM_URL:
+    if is_fm(path):
         fm = fm or {}
         mhz = f"{fm['mhz']:.1f} MHz" if fm.get("mhz") else "FM"
         station = fm.get("name") or fm.get("ps") or mhz
@@ -553,7 +554,7 @@ class Controller:
             status = self.mpd.command("status")
             song = self.mpd.command("currentsong")
             codec = self._cue_codec(song.get("file", ""))
-        fm = fm_api("/status") if song.get("file") == FM_URL else None
+        fm = fm_api("/status") if is_fm(song.get("file", "")) else None
         self._fm_watch(status, fm)
         trk = describe_track(song, status, self.radio, codec, fm)
         if force or trk != self.last_trk:
@@ -699,7 +700,7 @@ class Controller:
                 elif kind == "fm_reconnect":
                     with self.lock:
                         status = self.mpd.command("status")
-                        if (self.mpd.command("currentsong").get("file") == FM_URL
+                        if (is_fm(self.mpd.command("currentsong").get("file", ""))
                                 and status.get("state") == "play"):
                             print("[mpdui] FM stream lost: reconnecting")
                             self.mpd.batch(["stop", f"play {status.get('song', 0)}"])
@@ -731,7 +732,7 @@ class Controller:
             rows = []
             for i, song in enumerate(songs):
                 path = song["file"]
-                if path == FM_URL:
+                if is_fm(path):
                     text = "FM radio"
                 elif path.startswith(("http://", "https://")):
                     text = self.radio.get(path) or song.get("Name") or path
@@ -781,7 +782,7 @@ class Controller:
             return [" " + fm_scan_text(status["scan"])]
         stations = fm_api("/stations") or []
         with self.lock:
-            on_fm = self.mpd.command("currentsong").get("file") == FM_URL
+            on_fm = is_fm(self.mpd.command("currentsong").get("file", ""))
         rows = []
         for st in stations:
             mark = CURRENT if on_fm and abs(st["mhz"] - status.get("mhz", 0)) < 0.01 else " "
@@ -801,7 +802,7 @@ class Controller:
             return
         fm_api(f"/tune?f={stations[index]['mhz']}", timeout=5)
         with self.lock:
-            if self.mpd.command("currentsong").get("file") != FM_URL:
+            if not is_fm(self.mpd.command("currentsong").get("file", "")):
                 self.mpd.batch(["clear", f"add {quote(FM_URL)}", "play 0"])
             elif self.mpd.command("status").get("state") != "play":
                 self.mpd.command("play")

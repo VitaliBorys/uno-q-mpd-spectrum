@@ -2132,7 +2132,7 @@ void menuSelect() {
     case L_ROOT: {
       uint8_t id = ROOT_LISTS[i];
       if (!rootAvailable(i)) {
-        toast(id == L_CD ? "No CD drive" : id == L_FM ? "No FM tuner" : "No USB stick");
+        toast(id == L_CD ? "No CD drive" : id == L_FM ? "No FM radio" : "No USB stick");
         break;
       }
       menuOpen(id, 0, id == L_QUEUE && curSong >= 0 ? curSong : 0);
