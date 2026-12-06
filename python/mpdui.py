@@ -351,14 +351,23 @@ def devices(sys_block="/sys/class/block"):
     return mask
 
 
-_fm_seen = [0.0, False]        # when we last asked, whether it answered
+_fm_seen = [0.0, False, 0]     # when we last asked, whether it's there, misses in a row
+FM_ASK_S = 2.0                # Wi-Fi to the Pi and back has 100-200 ms hiccups
+FM_MISSES = 2                 # gone only after this many failed asks in a row
 
 
 def fm_present():
-    """The FM service answers (asked every FM_POLL_S, not on every poll)."""
+    """The FM service answers (asked every FM_POLL_S, not on every poll).
+    One slow answer isn't a missing service: the menu would grey FM out for
+    10 s on every Wi-Fi hiccup."""
     if time.monotonic() - _fm_seen[0] >= FM_POLL_S:
         _fm_seen[0] = time.monotonic()
-        _fm_seen[1] = fm_api("/status", timeout=0.5) is not None
+        if fm_api("/status", timeout=FM_ASK_S) is not None:
+            _fm_seen[1], _fm_seen[2] = True, 0
+        else:
+            _fm_seen[2] += 1
+            if _fm_seen[2] >= FM_MISSES:
+                _fm_seen[1] = False
     return _fm_seen[1]
 
 
