@@ -109,7 +109,7 @@ def is_fm(path):
     return path == FM_URL or (path.startswith("http") and path.endswith(f":{FM_PORT}/fm"))
 
 
-_fm_addr = [None, 0.0]          # the FM host's IP, when it was looked up
+_fm_addr = [None, None]         # the FM host's IP, when it was looked up
 FM_RESOLVE_S = 300
 
 
@@ -119,7 +119,7 @@ def _fm_base():
     request's timeout doesn't cover it. So: looked up now and then, in the
     background; the IP is used meanwhile."""
     host = FM_API.split("//", 1)[1].rsplit(":", 1)[0]
-    if time.monotonic() - _fm_addr[1] >= FM_RESOLVE_S:
+    if _fm_addr[1] is None or time.monotonic() - _fm_addr[1] >= FM_RESOLVE_S:
         _fm_addr[1] = time.monotonic()
 
         def look():
