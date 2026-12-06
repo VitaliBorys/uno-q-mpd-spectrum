@@ -109,8 +109,13 @@ with the stick; MPD here plays `http://radio:8001/fm`.
 - Over Wi-Fi the stream stuttered (MPD: "Decoder is too slow" every few
   seconds) until the service gave a new listener 2 s at once. This board's
   Wi-Fi is the jittery one: ping to the router 17 ms average, up to 110 ms,
-  with power saving off; the Pi's 5 ms, up to 10. A USB Ethernet adapter in
-  the hub would make it steady.
+  with power saving off; the Pi's 5 ms, up to 10. Pinging both at once: 15
+  lost packets and 0.5–0.7 s delays on this board in 4 min, one on the Pi.
+  The service's FM_DEBUG showed sends to this board blocked for 3–8 s.
+  The router (ARRIS, Vectra) puts 5 GHz on channel 108, a DFS channel:
+  it must leave it on a (often false) radar alarm, which also explains the
+  minutes-long Wi-Fi drops every device here sometimes has. Fixes: a
+  non-DFS channel (36–48) in the router, or a USB Ethernet adapter here.
 
 ## Planned hardware
 
